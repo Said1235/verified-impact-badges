@@ -1,6 +1,6 @@
-import '@fontsource/bodoni-moda/600.css';
-import '@fontsource/public-sans/400.css';
-import '@fontsource/public-sans/600.css';
+import '@fontsource/bricolage-grotesque/700.css';
+import '@fontsource/atkinson-hyperlegible/400.css';
+import '@fontsource/atkinson-hyperlegible/700.css';
 import { createClient } from 'genlayer-js';
 import { studionet } from 'genlayer-js/chains';
 import { TransactionHashVariant } from 'genlayer-js/types';
@@ -31,7 +31,7 @@ const save = (o: Op) => { try { localStorage.setItem('ops:' + ADDR, JSON.stringi
 const wait = (hash: string) => reader.waitForTransactionReceipt({ hash, waitUntil: 'decided', interval: 5000, retries: 120, fullTransaction: true });
 
 const wallets = new Map<string, any>();
-addEventListener('eip6963:announceProvider', (e: any) => { wallets.set(e.detail.info.name, e.detail.provider); restore(e.detail.info.name, e.detail.provider); if (catalog) render(); });
+addEventListener('eip6963:announceProvider', (e: any) => { wallets.set(e.detail.info.name, e.detail.provider); restore(e.detail.info.name, e.detail.provider); queueMicrotask(render); });
 dispatchEvent(new Event('eip6963:requestProvider'));
 
 // Events from a wallet that is no longer selected are ignored.
@@ -73,7 +73,7 @@ async function write(fn: string, args: any[]) {
   const client: any = createClient({ chain: studionet, account: from as any, provider });
   say('Estimating fees…');
   const q = await client.estimateTransactionFeesForWrite({ address: ADDR, functionName: fn, args });
-  if (!confirm(`${fn}\nFee deposit: ${Number(q.feeValue) / 1e18} GEN\nSign this transaction?`)) return;
+  if (!await approve(fn, Number(q.feeValue) / 1e18)) return;
   if (account !== from) throw new Error('Account changed. Review the action again.');
   say('Waiting for signature and consensus. This can take several minutes.');
   const op = await run({ id: crypto.randomUUID(), account: from, fn, args }, {
@@ -90,7 +90,7 @@ async function finish(op: Op) {
     try { op.claimId = await read('get_claim_id_by_request', [op.account, badge, url, nonce]); save(op); location.hash = 'claim/' + op.claimId; }
     catch { op.note = 'Accepted; claim id not readable yet. Check again.'; save(op); }
   }
-  await render();
+  if (op.outcome !== 'rejected') await render(); // keep the form after a rejected signature
   say({ success: 'Executed and accepted. Not final until the explorer shows Finalized.', failed: 'Transaction failed. No change was made by it.', rejected: 'Signature rejected.', unknown: 'Outcome unknown. Do not assume success; see Activity.' }[op.outcome!]);
 }
 
@@ -117,28 +117,80 @@ function sources(v: (n: string) => string, badge: string): [string, string, stri
   if (error) throw new Error(error);
   return out;
 }
-const seal = (badge: string, state = '') => h('span', { className: `seal ${badge} ${state}`, ariaHidden: 'true' }, title(badge).split(' ').map(w => w[0]).join('').toUpperCase());
+// Security-print rosette: each badge has its own petal count.
+const PETALS: Record<string, number> = { LIVE_BUILDER: 9, OPEN_SOURCE_CONTRIBUTOR: 12, TECHNICAL_AUTHOR: 15, SECURITY_RESEARCHER: 18, COMMUNITY_CREATOR: 24 };
+function seal(badge: string, state = '') {
+  const n = PETALS[badge] || 6, el = h('span', { className: `medal ${badge} ${state}`, ariaHidden: 'true' });
+  const mark = badge.split('_').map(w => w[0]).join('').replace(/[^A-Z]/g, '');
+  el.innerHTML = `<svg viewBox="0 0 100 100" fill="none" stroke="currentColor"><g stroke-width=".5">${Array.from({ length: n }, (_, i) => `<ellipse cx="50" cy="50" rx="45" ry="17" transform="rotate(${i * 180 / n} 50 50)"/>`).join('')}</g><circle cx="50" cy="50" r="48"/><circle class="core" cx="50" cy="50" r="19"/><text x="50" y="55" text-anchor="middle" stroke="none" fill="currentColor">${mark}</text></svg>`;
+  return el;
+}
+const order = () => Object.keys(ABOUT).filter(k => catalog.badges[k]).concat(Object.keys(catalog.badges).filter(k => !ABOUT[k]));
 
-function home() {
-  return [h('section', { className: 'cover' }, h('h1', {}, 'A passport for work you can point to'),
-      h('p', {}, 'Submit public evidence, prove you control a page, and let GenLayer validators assess it against a fixed rubric.')),
-    h('h2', {}, 'Badges'),
-    h('div', { className: 'register' }, ...Object.keys(ABOUT).filter(k => catalog.badges[k]).concat(Object.keys(catalog.badges).filter(k => !ABOUT[k])).map(k => [k, catalog.badges[k]] as const).map(([k, b]) => h('article', {}, seal(k), h('h3', {}, title(k)), h('p', {}, ABOUT[k] || ''),
-      h('details', {}, h('summary', {}, 'Criteria'), h('ul', {}, ...b.criteria.map((c: string) => h('li', {}, title(c)))), h('p', {}, `Independent sources: ${b.min_independent_sources}`)),
-      h('a', { href: '#new/' + k, textContent: 'Start this claim' })))),
-    h('h2', {}, 'How a badge is issued'),
-    h('ol', {}, ...['Submit your evidence and public handle.', 'Publish the code the contract gives you on a page only you can edit.', 'Evaluate the claim. Validators check the evidence.', `Wait out the review window of ${Math.round(limits.review_window_seconds / 86400)} days, during which others can challenge.`, 'Finalize the claim to issue the badge.'].map(t => h('li', {}, t))),
-    h('h2', {}, 'What a badge does not prove'),
-    h('p', {}, 'It records control of a public page and evidence observed at evaluation time. It does not prove legal identity, ownership or authorship. There is no revocation.'),
-    h('h2', {}, 'View a passport'),
-    form('View passport', [input('w', 'Wallet address', { required: true, pattern: '0x[0-9a-fA-F]{40}' })], async v => { location.hash = 'passport/' + v('w'); })];
+async function overview() {
+  const chain = await reader.request({ method: 'eth_chainId' }).then(Number).catch(() => 0);
+  const ids: number[] = account ? await read('list_claims_by_claimant', [account, 0, limits.page_size_max]) : [];
+  const claims = await Promise.all(ids.slice(0, 4).map(async i => asClaim(await read('get_claim', [i]))));
+  const row = (k: string, v: string, ok: boolean) => h('li', { className: ok ? 'ok' : 'bad' }, h('span', {}, k), h('b', {}, v));
+  return [h('section', { className: 'hero' },
+      h('div', {}, h('h1', {}, 'Credentials for work anyone can check'), h('p', {}, 'Show public evidence, prove you control a page, and let GenLayer validators assess it.'),
+        h('a', { className: 'btn', href: '#explore', textContent: 'Choose a badge' })), seal('SECURITY_RESEARCHER', 'hero-medal')),
+    h('div', { className: 'cols' },
+      h('section', { className: 'panel' }, h('h2', {}, 'Network'), h('ul', { className: 'health' },
+        row('Studionet chain ID', chain ? String(chain) : 'Not reported', chain === studionet.id),
+        row('Contract reads', 'Responding', true),
+        row('Contract schema', verified ? 'Matches' : 'Not verified', verified)),
+        h('a', { href: `${EXPLORER}/address/${ADDR}`, target: '_blank', rel: 'noopener', textContent: 'View contract in explorer' })),
+      h('section', { className: 'panel' }, h('h2', {}, 'Your claims'),
+        !account ? h('p', {}, 'Connect a wallet to see your claims. Public passports work without one.') :
+        !ids.length ? h('p', {}, 'No claims yet. Choose a badge to make your first one.') :
+        h('ul', { className: 'rows' }, ...claims.map(c => h('li', {}, seal(c.badge, c.state), h('a', { href: '#claim/' + c.claim_id, textContent: `${title(c.badge)}, claim ${c.claim_id}` }), h('span', { className: 'chip ' + c.state }, STATE[c.state] || c.state)))),
+        !!account && h('button', { className: 'ghost', textContent: 'Copy my address', onclick: () => navigator.clipboard.writeText(account).then(() => say('Address copied.')) })))];
+}
+
+function explore() {
+  return [h('h1', {}, 'Explore badges'), h('p', {}, 'Every criterion must be met. Badges do not prove legal identity, ownership or authorship.'),
+    h('div', { className: 'catalog' }, ...order().map(k => h('article', { className: 'panel' }, seal(k), h('h2', {}, title(k)), h('p', {}, ABOUT[k] || ''),
+      h('details', {}, h('summary', {}, 'Criteria'), h('ul', {}, ...catalog.badges[k].criteria.map((c: string) => h('li', {}, title(c)))), h('p', {}, `Independent sources: ${catalog.badges[k].min_independent_sources}`)),
+      h('a', { className: 'btn', href: '#new/' + k, textContent: 'Request badge' }))))];
 }
 
 function create(badge: string) {
-  if (!catalog.badges[badge]) return home();
-  return [h('h1', {}, title(badge)), h('p', {}, ABOUT[badge] || ''),
-    form('Submit claim', [...evidence(undefined, catalog.badges[badge].min_independent_sources), input('handle', 'Your public handle', { required: true, maxLength: limits.max_handle_chars })],
-      v => write('submit_claim', [badge, ...sources(v, badge), v('handle'), crypto.randomUUID().replace(/-/g, '').slice(0, limits.max_nonce_chars)]))];
+  if (!catalog.badges[badge]) return explore();
+  const min = catalog.badges[badge].min_independent_sources;
+  const nonce = crypto.randomUUID().replace(/-/g, '').slice(0, limits.max_nonce_chars);
+  const panes = [h('fieldset', {}, h('legend', {}, 'Add your evidence'), ...evidence(undefined, min)),
+    h('fieldset', { hidden: true }, h('legend', {}, 'Name your public handle'), input('handle', 'Public handle', { required: true, maxLength: limits.max_handle_chars }), h('p', {}, 'A page you control must show this handle.')),
+    h('fieldset', { hidden: true })];
+  const track = h('ol', { className: 'steps' }, ...['Badge', 'Evidence', 'Handle', 'Review'].map((t, i) => h('li', { className: i < 2 ? 'done' : '' }, t)));
+  const f = h('form', { className: 'panel' }, ...panes) as HTMLFormElement;
+  const v = (name: string) => (f.elements.namedItem(name) as HTMLInputElement).value.trim();
+  let at = 0;
+  const show = (i: number) => { at = i; panes.forEach((p, k) => p.hidden = k !== i); [...track.children].forEach((li, k) => li.className = k <= i + 1 ? 'done' : ''); back.hidden = !i; next.textContent = i < 2 ? 'Continue' : 'Estimate fee and sign'; };
+  const back = act('Back', async () => show(at - 1)) as HTMLButtonElement;
+  back.type = 'button'; back.className = 'ghost'; back.hidden = true;
+  const next = act('Continue', async () => {
+    if (![...panes[at].querySelectorAll('input')].every(x => x.reportValidity())) return;
+    const [primary, control, extra] = sources(v, badge);
+    if (at === 2) return write('submit_claim', [badge, primary, control, extra, v('handle'), nonce]);
+    if (at === 1) {
+      const fact = (k: string, x: string) => [h('dt', {}, k), h('dd', {}, x)];
+      panes[2].replaceChildren(h('legend', {}, 'Check what you will sign'), h('dl', {}, ...fact('Badge', title(badge)), ...fact('Evidence', primary), ...fact('Control page', control || 'Same as evidence'), ...fact('Extra sources', extra.join(', ') || 'None'), ...fact('Handle', v('handle'))), h('p', {}, 'You pay a network fee. The contract receives no payment.'));
+    }
+    show(at + 1);
+  });
+  f.onsubmit = e => e.preventDefault();
+  f.append(h('div', { className: 'actions' }, back, next));
+  return [h('div', { className: 'head' }, seal(badge), h('div', {}, h('h1', {}, title(badge)), h('p', {}, ABOUT[badge] || ''))), track, f];
+}
+
+function approve(fn: string, fee: number) {
+  return new Promise<boolean>(done => {
+    const d = h('dialog', {}, h('h2', {}, 'Approve the fee'), h('p', {}, `${title(fn)}. Fee deposit: ${fee} GEN.`),
+      h('form', { method: 'dialog', className: 'actions' }, h('button', { value: 'no', className: 'ghost', textContent: 'Cancel' }), h('button', { value: 'yes', textContent: 'Sign transaction' }))) as HTMLDialogElement;
+    d.onclose = () => { done(d.returnValue === 'yes'); d.remove(); };
+    document.body.append(d); d.showModal();
+  });
 }
 
 /** A missing final credential and a failed request are different answers. */
@@ -212,20 +264,34 @@ async function render() {
     $('#wallet').append(' Wrong network ', act('Switch to Studionet', () => connect(provider)));
   if (!account && !wallets.size && !(window as any).ethereum)
     $('#wallet').replaceChildren(h('span', {}, 'No browser wallet found. You can still view passports.'));
+  if (!catalog) return;
   try {
-    const nodes = page === 'claim' ? await claim(Number(n)) : page === 'new' ? create(n) : page === 'passport' ? await passport(n, Number(location.hash.split('/')[2] || 0)) : page === 'mine' ? (account ? await passport(account, Number(n || 0)) : [h('p', {}, 'Connect a wallet to see your claims.')]) : page === 'activity' ? activity() : home();
+    document.querySelectorAll('nav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + page ? 'page' : 'false'));
+    $('#net').textContent = 'Studionet connected'; $('#net').className = 'chip APPROVED';
+    const nodes = page === 'claim' ? await claim(Number(n)) : page === 'explore' ? explore() : page === 'new' ? create(n) : page === 'activity' ? activity()
+      : page === 'mine' ? (account ? await passport(account, Number(n || 0)) : [h('h1', {}, 'My claims'), h('p', {}, 'Connect a wallet to see your claims.')])
+      : page === 'passport' ? (n ? await passport(n, Number(location.hash.split('/')[2] || 0)) : [h('h1', {}, 'Public passport'), h('p', {}, 'Look up any wallet. No connection needed.'), form('View passport', [input('w', 'Wallet address', { required: true, pattern: '0x[0-9a-fA-F]{40}' })], async v => { location.hash = 'passport/' + v('w'); })])
+      : await overview();
     if (mySeq === seq) $('main').replaceChildren(...nodes.filter(Boolean) as Node[]);
   } catch (e: any) { if (mySeq === seq) $('main').replaceChildren(h('p', {}, 'Data unavailable: ' + explain(e))); }
 }
 
+// The wallet controls never depend on the RPC being reachable.
 (async () => {
+  ops().filter(o => !o.hash && !o.outcome).forEach(o => save({ ...o, outcome: 'unknown', note: 'Page closed before a transaction id was received.' }));
+  addEventListener('hashchange', render); await render();
+  try { [catalog, limits] = await Promise.all([read('get_catalog'), read('get_limits')]); }
+  catch (e: any) {
+    $('#net').textContent = 'Studionet unavailable'; $('#net').className = 'chip REJECTED';
+    say('Cannot reach the contract on Studionet: ' + (e.shortMessage || e.message));
+    $('main').replaceChildren(act('Retry', async () => location.reload()));
+    return;
+  }
   try {
     const live = await reader.getContractSchema(ADDR);
     const sig = (m: any) => Object.entries<any>(m).map(([k, v]) => k + JSON.stringify(v.params.map((p: any) => p[1])) + v.readonly).sort().join();
-    ops().filter(o => !o.hash && !o.outcome).forEach(o => save({ ...o, outcome: 'unknown', note: 'Page closed before a transaction id was received.' }));
     verified = sig(live.methods) === sig(schema.methods);
-    [catalog, limits] = await Promise.all([read('get_catalog'), read('get_limits')]);
     say(verified ? '' : 'Deployed schema differs from the repository schema. Writing is disabled.');
-    addEventListener('hashchange', render); render();
-  } catch (e: any) { say('Cannot reach the contract on Studionet: ' + (e.shortMessage || e.message)); }
+  } catch (e: any) { say('Could not check the contract schema, so writing is disabled: ' + (e.shortMessage || e.message)); }
+  render();
 })();

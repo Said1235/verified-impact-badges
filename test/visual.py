@@ -3,11 +3,12 @@ import json, subprocess, time, os
 from playwright.sync_api import sync_playwright
 fx = json.loads(subprocess.check_output(['node', 'test/fixtures.mjs']))
 schema = json.load(open('docs/contract_schema.json'))
-srv = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], stdout=subprocess.DEVNULL)
+srv = subprocess.Popen(['node_modules/.bin/vite', 'preview', '--port', '4173', '--strictPort'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(3); os.makedirs('artifacts/screenshots', exist_ok=True); bad = []
 def rpc(route):
     q = route.request.post_data_json; m = q['method']; res = None
-    if m == 'gen_getContractSchema': res = schema
+    if m == 'eth_chainId': res = '0xf22f'
+    elif m == 'gen_getContractSchema': res = schema
     elif m == 'gen_call':
         d = q['params'][0]['data']; has = lambda s: s.encode().hex() in d
         for name in ['list_claims_by_claimant', 'get_catalog', 'get_limits', 'get_credential']:
@@ -25,9 +26,14 @@ try:
             pg.on('console', lambda m: m.type == 'error' and bad.append(m.text))
             pg.on('pageerror', lambda e: bad.append(str(e)))
             pg.route('https://studio.genlayer.com/api', rpc)
-            for name, frag in [('home', ''), ('form', 'new/OPEN_SOURCE_CONTRIBUTOR'), ('passport', 'passport/0x' + '1'*40), ('claim', 'claim/1'), ('pending', 'claim/2')]:
-                pg.goto('http://localhost:4173/#' + frag); pg.wait_for_selector('main h1'); pg.wait_for_timeout(500)
+            for name, frag in [('home', ''), ('explore', 'explore'), ('form', 'new/OPEN_SOURCE_CONTRIBUTOR'), ('passport', 'passport/0x' + '1'*40), ('claim', 'claim/1'), ('pending', 'claim/2')]:
+                pg.goto('http://localhost:4173/#' + frag); pg.wait_for_selector('main h1'); pg.wait_for_timeout(1200)
                 pg.screenshot(path=f'artifacts/screenshots/{name}-{w}.png', full_page=True)
+                if name == 'form':
+                    pg.fill('[name=primary]', 'https://example.com/work'); pg.click('text=Continue')
+                    pg.fill('[name=handle]', 'mock-handle'); pg.click('text=Continue')
+                    pg.wait_for_selector('text=Check what you will sign', timeout=3000)
+                    pg.screenshot(path=f'artifacts/screenshots/review-{w}.png', full_page=True)
                 over = pg.evaluate('document.documentElement.scrollWidth - innerWidth')
                 if over > 0: bad.append(f'{name} {w}: overflow {over}px')
         b.close()
@@ -35,7 +41,7 @@ finally: srv.terminate()
 print('PROBLEMS:', sorted(set(bad)) or 'none')
 from PIL import Image
 def sheet(w, out):
-    ims = [Image.open(f'artifacts/screenshots/{n}-{w}.png') for n in ['home', 'form', 'passport', 'claim', 'pending']]
+    ims = [Image.open(f'artifacts/screenshots/{n}-{w}.png') for n in ['home', 'explore', 'form', 'passport', 'claim', 'pending']]
     s = Image.new('RGB', (sum(i.width for i in ims) + 60, max(i.height for i in ims)), 'red'); x = 0
     for i in ims: s.paste(i, (x, 0)); x += i.width + 20
     s.thumbnail((1800, 1800)); s.save(out)

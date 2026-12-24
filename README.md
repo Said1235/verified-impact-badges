@@ -34,6 +34,6 @@ source .real-engine/env.sh && python tools/real_engine/services.py up --llm
 python tools/real_engine/dump_schema.py contracts/proof_of_impact_badges.py
 python tools/real_engine/poi_check.py contracts/proof_of_impact_badges.py
 ```
-Status: NOT deployed. See `docs/SECURITY_REVIEW.md` and `docs/INTELLIGENT_CONTRACT_AUDIT_REPORT.md` before relying on it.
+Status: deployed on Studionet at the address above; correspondence with this source is not yet verified. See `docs/SECURITY_REVIEW.md` and `docs/INTELLIGENT_CONTRACT_AUDIT_REPORT.md` before relying on it.
 
 Frontend designer: start with `docs/FRONTEND_INTEGRATION_SPEC.md` and `docs/contract_schema.json`.
