@@ -145,7 +145,10 @@ async function overview() {
         !account ? h('p', {}, 'Connect a wallet to see your claims. Public passports work without one.') :
         !ids.length ? h('p', {}, 'No claims yet. Choose a badge to make your first one.') :
         h('ul', { className: 'rows' }, ...claims.map(c => h('li', {}, seal(c.badge, c.state), h('a', { href: '#claim/' + c.claim_id, textContent: `${title(c.badge)}, claim ${c.claim_id}` }), h('span', { className: 'chip ' + c.state }, STATE[c.state] || c.state)))),
-        !!account && h('button', { className: 'ghost', textContent: 'Copy my address', onclick: () => navigator.clipboard.writeText(account).then(() => say('Address copied.')) })))];
+        !!account && h('button', { className: 'ghost', textContent: 'Copy my address', onclick: () => navigator.clipboard.writeText(account).then(() => say('Address copied.')) }))),
+    h('h2', { className: 'section' }, 'How a badge is issued'),
+    h('ol', { className: 'flow' }, ...[['Submit evidence', 'A public page and your handle.'], ['Prove control', 'Publish your code on a page only you can edit.'], ['Evaluation', 'Validators assess the evidence against the criteria.'], ['Review window', `${Math.round(limits.review_window_seconds / 86400)} days for challenges, then finalize.`]].map(([t, d]) => h('li', {}, h('b', {}, t), h('p', {}, d)))),
+    h('p', { className: 'note' }, 'A badge records control of a public page and evidence observed at evaluation time. It does not prove legal identity, ownership or authorship, and it cannot be revoked.')];
 }
 
 function explore() {
@@ -230,7 +233,7 @@ async function claim(id: number) {
     h('dl', {}, ...fact('Claim', String(id)), ...fact('Wallet', c.claimant), ...fact('Handle', c.handle), ...fact('Evidence', link(c.primary_url)),
       ...(c.control_url !== c.primary_url ? fact('Control page', link(c.control_url)) : []), ...(c.extra_urls.length ? fact('Extra sources', ...c.extra_urls.map(link)) : []),
       ...fact('Evidence commitment', c.primary_commit || 'Not evaluated'), ...(c.review_deadline > 0 ? fact('Review deadline', new Date(c.review_deadline * 1000).toLocaleString('en')) : [])),
-    !!c.result_json && h('h2', {}, 'Evaluation'), !!c.result_json && h('ul', {}, ...summary(c.result_json).map(t => h('li', {}, t))),
+    !!c.result_json && h('h2', {}, 'Evaluation'), !!c.result_json && h('ul', { className: 'checks' }, ...summary(c.result_json).map(t => h('li', {}, t))),
     ch && h('p', {}, `Latest challenge: ${title(ch.reason)}, ${title(ch.state)}`),
     !!ch?.result_json && h('ul', {}, ...challengeSummary(ch.result_json).map(t => h('li', {}, t))),
     h('p', {}, 'Evidence is not re-checked at finalization, and badges cannot be revoked.'),
